@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Jedi Council</title>
+<link rel="stylesheet" href="viz.css"/>
+<style>html,body{margin:0;min-height:100%;background:#0a0e14}#app{min-height:100vh}</style>
+</head>
+<body>
+<!-- Drop-in demo: the shared kit (viz.css + viz.js) plus this config. Live runs and
+     the committed replays/council.json go through the kit's one handleFrame render
+     path, so a frame looks identical whether it streamed live or replayed. Council
+     mode adds the N-column parallel-specialist layout — see starwars-viz-kit's
+     README "Council mode" section. -->
+<div id="app"></div>
+<script src="viz.js"></script>
+<script>
+  VizKit.mount(document.getElementById('app'), {
+    title: '◈ JEDI COUNCIL',
+    subtitle: 'specialist swarm · Kuat sector · Messages API + parallel reasoning',
+    streamLabel: 'Council activity',
+    answerLabel: 'Verdict',
+    answerPlaceholder: 'the council verdict streams here once all specialists report…',
+    help:
+      '<h2>◈ Jedi Council</h2>' +
+      '<p>A fan-out of <strong>parallel Messages-API specialists</strong> — a ' +
+      'strategic, a diplomatic, and a logistics Master — who reason about the same ' +
+      'Council matter <strong>simultaneously</strong> on separate threads, each with ' +
+      'their own system prompt. Once all three report, a synthesizer merges their ' +
+      'findings into one Council verdict.</p>' +
+      '<ul>' +
+      '<li>Built on the Anthropic <strong>Messages API</strong> — real concurrent ' +
+      'calls (not simulated), streaming, and adaptive extended thinking per specialist.</li>' +
+      '<li><strong>Replay</strong> plays a committed capture of a real council session — ' +
+      'no backend, no key, runs as-is on GitHub Pages.</li>' +
+      '<li>The <strong>idle starfield</strong> fills the wait while the slowest specialist finishes.</li>' +
+      '</ul>' +
+      '<p style="font-size:11px;opacity:.5;margin:0">Part of the Anthropic Basecamp demo set — jamisonducey.com</p>',
+    runs: [{ id: 'council', label: '▶ Convene the council', accent: 'accent' }],
+    pricing: { in: 3, out: 15 }, // Claude Sonnet 5 sticker price per 1M tokens
+    snapshot: { title: 'COUNCIL FINDINGS' },
+    council: { enabled: true },
+    frames: {
+      route: (f, vk) => { vk.buildCouncil(f); vk.step('stat', '◈ routed to ' + (f.specialists || []).length + ' specialists'); },
+      specialist: (f, vk) => vk.appendSpecialist(f.id, f.text),
+      synthesis: (f, vk) => vk.appendAnswer(f.text),
+    },
+    flagTest: (t) => (/VERDICT/i.test(t) ? 'COUNCIL VERDICT REACHED' : null),
+    idle: {
+      enabled: true,
+      chatter: [
+        'the council deliberates in silence',
+        'the Force moves between the Masters',
+        'holding for the slowest voice',
+        'weighing strategy against diplomacy',
+        'awaiting consensus',
+      ],
+    },
+    // live: { enabled: true, url: id => PROXY + '?run=' + id }, // BYOK, wired in a later pass
+  });
+</script>
+</body>
+</html>
