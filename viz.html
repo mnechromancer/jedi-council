@@ -15,6 +15,7 @@
      README "Council mode" section. -->
 <div id="app"></div>
 <script src="viz.js"></script>
+<script src="council_live.js"></script>
 <script>
   VizKit.mount(document.getElementById('app'), {
     title: '◈ JEDI COUNCIL',
@@ -34,6 +35,9 @@
       'calls (not simulated), streaming, and adaptive extended thinking per specialist.</li>' +
       '<li><strong>Replay</strong> plays a committed capture of a real council session — ' +
       'no backend, no key, runs as-is on GitHub Pages.</li>' +
+      '<li><strong>Live</strong> convenes a real council against your own Anthropic API ' +
+      'key — all three specialists call the Messages API concurrently. The key is sent ' +
+      'per-request to a relay on jamisonducey.com and never stored.</li>' +
       '<li>The <strong>idle starfield</strong> fills the wait while the slowest specialist finishes.</li>' +
       '</ul>' +
       '<p style="font-size:11px;opacity:.5;margin:0">Part of the Anthropic Basecamp demo set — jamisonducey.com</p>',
@@ -57,7 +61,11 @@
         'awaiting consensus',
       ],
     },
-    // live: { enabled: true, url: id => PROXY + '?run=' + id }, // BYOK, wired in a later pass
+    live: {
+      enabled: true,
+      proxyUrl: 'https://jamisonducey.com/api/demo-relay',
+      driver: runCouncilLive, // council_live.js — client-side port of council_driver.py
+    },
   });
 </script>
 </body>

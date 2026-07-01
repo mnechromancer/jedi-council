@@ -67,6 +67,7 @@
       <div class="vk-runs"></div>
       <div class="vk-bar">
         <div class="vk-track"><div class="vk-pill"></div><span class="vk-opt vk-replay active">REPLAY</span><span class="vk-opt vk-live">LIVE</span></div>
+        <input type="password" class="vk-key" placeholder="your Anthropic API key — sent per-request, never stored" autocomplete="off" spellcheck="false" style="display:none">
         <button class="vk-clear">clear</button>
       </div>
       <div class="vk-hud"></div>
@@ -94,6 +95,7 @@
       pill: rootEl.querySelector('.vk-pill'),
       optReplay: rootEl.querySelector('.vk-replay'),
       optLive: rootEl.querySelector('.vk-live'),
+      key: rootEl.querySelector('.vk-key'),
       clear: rootEl.querySelector('.vk-clear'),
       hud: rootEl.querySelector('.vk-hud'),
       status: rootEl.querySelector('.vk-status'),
@@ -122,7 +124,8 @@
     els.modal.onclick = (e) => { if (e.target === els.modal) els.modal.classList.remove('open'); };
 
     // ── state ─────────────────────────────────────────────────────────────────
-    let es = null;             // EventSource for live
+    let es = null;             // EventSource for legacy URL-based live
+    let liveAbort = null;      // AbortController for a driver-based live run
     let replayGen = 0;         // bumped per run to cancel in-flight replays
     let activeRun = null;
     let liveMode = false;
@@ -331,6 +334,28 @@
       }
     }
 
+    // ── live proxy transport (BYOK) ─────────────────────────────────────────────
+    // fetch (not EventSource) so a visitor's key can ride a header — EventSource
+    // is GET-only and can't carry one. The proxy answers one Messages API turn
+    // per call with the finished message ({content, usage, stop_reason}); the
+    // demo's own live.driver owns the agent loop (tool-use, fan-out) and calls
+    // this once per turn, same shape sentinel_driver.py/council_driver.py use
+    // server-side via stream.get_final_message().
+    async function callProxy(payload, key, signal) {
+      const res = await fetch(live.proxyUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Anthropic-Key': key },
+        body: JSON.stringify(payload),
+        signal,
+      });
+      if (!res.ok) {
+        let msg = 'relay error ' + res.status;
+        try { const j = await res.json(); if (j && j.error) msg = j.error; } catch (e) { /* non-JSON error body */ }
+        throw new Error(msg);
+      }
+      return res.json();
+    }
+
     // ── static replay (Pages-native: plays committed JSON, no backend) ─────────
     async function replayStatic(runId, gen) {
       let data;
@@ -353,11 +378,35 @@
     // ── run / reset ────────────────────────────────────────────────────────────
     function run(runId) {
       if (es) { es.onerror = null; es.close(); es = null; }
+      if (liveAbort) { liveAbort.abort(); liveAbort = null; }
       replayGen++; const gen = replayGen;
       stopPulse(); stopHudTimer(); clearInterval(typer); typer = null; briefShown = false;
       els.stream.innerHTML = ''; els.answer.textContent = ''; els.answer.className = 'vk-answer';
       els.flag.innerHTML = ''; els.prompt.textContent = '';
       resetHud(); resetCouncil();
+      if (liveMode && live.enabled && typeof live.driver === 'function') {
+        const key = (els.key.value || '').trim();
+        if (!key) {
+          step('err', '✖ enter your Anthropic API key to run live');
+          els.status.textContent = 'idle — key required for a live run';
+          els.status.className = 'vk-status';
+          return;
+        }
+        activeRun = runId;
+        els.status.textContent = 'running live — ' + runId + '…';
+        els.status.className = 'vk-status live';
+        setBusy(true); startPulse(); startHudTimer();
+        liveAbort = new AbortController();
+        const signal = liveAbort.signal;
+        Promise.resolve(live.driver({
+          runId, emit: handleFrame, apiKey: key, signal,
+          callProxy: (payload) => callProxy(payload, key, signal),
+        })).catch((err) => {
+          if (replayGen !== gen || signal.aborted) return;
+          handleFrame({ type: 'error', text: String((err && err.message) || err) });
+        });
+        return;
+      }
       activeRun = runId;
       els.status.textContent = (liveMode ? 'running live' : 'replaying') + ' — ' + runId + '…';
       els.status.className = 'vk-status live';
@@ -372,6 +421,7 @@
     }
     function reset() {
       if (es) { es.onerror = null; es.close(); es = null; }
+      if (liveAbort) { liveAbort.abort(); liveAbort = null; }
       replayGen++;
       stopPulse(); stopHudTimer(); clearInterval(typer); typer = null; briefShown = false;
       els.stream.innerHTML = ''; els.answer.textContent = ''; els.answer.className = 'vk-answer';
@@ -379,9 +429,11 @@
       els.snap.style.display = 'none'; els.snapBody.innerHTML = '';
       els.status.textContent = 'idle — press a run button'; els.status.className = 'vk-status';
       setBusy(false); resetHud(); resetCouncil(); activeRun = null;
+      els.key.value = '';
     }
     function finish(why) {
       if (es) { es.close(); es = null; }
+      if (liveAbort) { liveAbort = null; }
       stopPulse(); stopHudTimer(); setBusy(false);
       els.status.className = 'vk-status';
       els.status.textContent = 'finished (' + why + ')';
@@ -406,12 +458,14 @@
       liveMode = (m === 'live');
       els.optReplay.classList.toggle('active', !liveMode);
       els.optLive.classList.toggle('active', liveMode);
+      els.key.style.display = (liveMode && live.enabled) ? '' : 'none';
       syncPill();
     }
     els.optReplay.onclick = () => setMode('replay');
     els.optLive.onclick = () => setMode('live');
     if (!live.enabled) { els.optLive.classList.add('disabled'); els.optLive.title = 'live BYOK runs not enabled for this demo'; }
     els.clear.onclick = reset;
+    window.addEventListener('pagehide', () => { els.key.value = ''; });
     if (window.requestAnimationFrame) requestAnimationFrame(syncPill); else setTimeout(syncPill, 0);
     window.addEventListener('resize', syncPill);
 
@@ -441,7 +495,13 @@
       buildCouncil, appendSpecialist,
       get hud() { return hud; }, renderHud,
       bumpSteps() { steps++; }, stopPulse, startPulse,
-      destroy() { clearInterval(idleInterval); resetCouncil(); stars.stop(); if (es) es.close(); window.removeEventListener('resize', syncPill); },
+      destroy() {
+        clearInterval(idleInterval); resetCouncil(); stars.stop();
+        if (es) es.close();
+        if (liveAbort) liveAbort.abort();
+        els.key.value = '';
+        window.removeEventListener('resize', syncPill);
+      },
     };
     return vk;
   }
